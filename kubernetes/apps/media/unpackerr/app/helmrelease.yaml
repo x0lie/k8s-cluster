@@ -28,7 +28,7 @@ spec:
             image:
               repository: golift/unpackerr
               pullPolicy: IfNotPresent
-              tag: v1.0.0@sha256:95ed846fb79cc870c7d745acaebf7e49883a29c5625e4679f9a1aded6f283304
+              tag: v1.1.0@sha256:d4896bf1426ed8a0b5fbcc33e7280e90a110b0c3f83c06ab78b9b5d0c1f7a1a4
             env:
               TZ: ${TIMEZONE}
               UN_SONARR_0_URL: "http://sonarr.media.svc.cluster.local:8989"
