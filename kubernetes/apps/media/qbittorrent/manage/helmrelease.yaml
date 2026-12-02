@@ -62,14 +62,13 @@ spec:
                   name: qbittorrent-login
             image: &image
               repository: ghcr.io/stuffanthings/qbit_manage
-              tag: latest
+              tag: v5.0.0@sha256:42eb8c7071f753192c7fbc55e398228fc803a25ca70f810d3fae0db3e8896c51
             resources: &resources
               requests:
                 cpu: 50m
-                memory: 105M
+                memory: 256M
               limits:
-                cpu: 50m
-                memory: 105M
+                memory: 2048M
             securityContext: &securityContext
               allowPrivilegeEscalation: false
               capabilities: { drop: ["ALL"] }
