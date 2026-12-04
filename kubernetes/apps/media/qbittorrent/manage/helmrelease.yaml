@@ -77,9 +77,10 @@ spec:
           trim:
             command:
               - python3
-              - /config/trim_seeders.py
+              - /config/trim_seeds.py
             env:
               TZ: ${TIMEZONE}
+              DRY_RUN: "false"
             envFrom:
               - secretRef:
                   name: qbittorrent-login
@@ -113,13 +114,15 @@ spec:
         type: emptyDir
         globalMounts:
           - path: /tmp
-      trim-script:
+      scripts:
         enabled: true
         type: configMap
-        name: qbittorrent-trim-script
-        globalMounts:
-          - path: /config/trim_seeders.py
-            subPath: trim_seeders.py
+        name: qbit-manage-scripts
+        advancedMounts:
+          main:
+            trim:
+              - path: /config/trim_seeds.py
+                subPath: trim_seeds.py
       downloads:
         enabled: true
         existingClaim: nfs-torrents-pvc
