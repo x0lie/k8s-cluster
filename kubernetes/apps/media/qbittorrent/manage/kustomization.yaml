@@ -11,5 +11,6 @@ configMapGenerator:
   - name: qbit-manage-scripts
     files:
       - ./scripts/trim_seeds.py
+      - ./scripts/copy_manual.py
 generatorOptions:
   disableNameSuffixHash: true

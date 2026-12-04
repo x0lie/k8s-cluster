@@ -94,6 +94,31 @@ spec:
             runAsNonRoot: true
             runAsUser: 10000
             seccompProfile: { type: RuntimeDefault }
+      copy:
+        type: deployment
+        annotations:
+          configmap.reloader.stakater.com/reload: qbit-manage-scripts  # subPath mounts never see updates
+        strategy: Recreate  # never two copiers working on the same torrent
+        containers:
+          app:
+            command:
+              - python3
+              - -u
+              - /scripts/copy_manual.py
+            env:
+              TZ: "America/Detroit"
+            envFrom:
+              - secretRef:
+                  name: qbittorrent-login
+            image: *image
+            resources:
+              requests:
+                cpu: 10m
+                memory: 64M
+              limits:
+                memory: 256M
+            securityContext: *securityContext
+        pod: *podSecurityContext
 
     persistence:
       config-dir:
@@ -123,8 +148,19 @@ spec:
             trim:
               - path: /config/trim_seeds.py
                 subPath: trim_seeds.py
+          copy:
+            app:
+              - path: /scripts/copy_manual.py
+                subPath: copy_manual.py
       downloads:
         enabled: true
         existingClaim: nfs-torrents-pvc
         globalMounts:
           - path: /downloads
+      media:
+        enabled: true
+        existingClaim: nfs-media-pvc
+        advancedMounts:
+          copy:
+            app:
+              - path: /media
