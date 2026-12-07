@@ -1,0 +1,29 @@
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: romarr
+  annotations:
+    gethomepage.dev/enabled: "true"
+    gethomepage.dev/name: Romarr
+    gethomepage.dev/group: Media
+    gethomepage.dev/icon: romarr.png
+    gethomepage.dev/description: Rom Manager
+    gethomepage.dev/href: https://romarr.${SECRET_DOMAIN}
+spec:
+  parentRefs:
+    - name: internal
+      namespace: network
+      sectionName: websecure
+  hostnames:
+    - "romarr.${SECRET_DOMAIN}"
+  rules:
+    - filters:
+        - type: ExtensionRef
+          extensionRef:
+            group: traefik.io
+            kind: Middleware
+            name: chain-no-auth-restrict-networks
+      backendRefs:
+        - name: romarr
+          port: 6868

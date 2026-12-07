@@ -65,6 +65,9 @@ spec:
         - matchLabels:
             app.kubernetes.io/name: sonarr
             io.kubernetes.pod.namespace: media
+        - matchLabels:
+            app.kubernetes.io/name: romm
+            io.kubernetes.pod.namespace: media
       toPorts:
         - ports:
             - port: "5432"

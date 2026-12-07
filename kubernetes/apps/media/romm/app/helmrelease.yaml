@@ -1,0 +1,92 @@
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: &app romm
+spec:
+  interval: 30m
+  chart:
+    spec:
+      chart: app-template
+      version: 3.7.3
+      sourceRef:
+        kind: HelmRepository
+        name: bjw-s
+        namespace: flux-system
+  install:
+    remediation:
+      retries: 2
+  upgrade:
+    cleanupOnFail: true
+    remediation:
+      strategy: rollback
+      retries: 2
+  values:
+    controllers:
+      romm:
+        strategy: Recreate
+        annotations:
+          secret.reloader.stakater.com/reload: romm,romm-db
+        containers:
+          romm:
+            image:
+              repository: ghcr.io/rommapp/romm
+              tag: 5.5.1@sha256:9cf791699654b73f94de5bb4d2433561023f2038738e9b484fe531a54980264b
+            env:
+              TZ: ${TIMEZONE}
+              ROMM_BASE_URL: https://romm.${SECRET_DOMAIN}
+              ROMM_SESSION_SECURE_COOKIE: "true"
+              ROMM_DB_DRIVER: postgresql
+              DB_HOST: postgres-pgbouncer.database.svc.cluster.local
+              DB_PORT: "5432"
+              DB_NAME: romm
+              DB_USER: romm
+              # Free providers, no key needed
+              HASHEOUS_API_ENABLED: "true"
+              PLAYMATCH_API_ENABLED: "true"
+              LAUNCHBOX_API_ENABLED: "true"
+              ENABLE_SCHEDULED_UPDATE_LAUNCHBOX_METADATA: "true"
+              # Pick up new romarr imports
+              ENABLE_SCHEDULED_RESCAN: "true"
+            envFrom:
+              - secretRef:
+                  name: romm
+              - secretRef:
+                  name: romm-db
+            resources:
+              requests:
+                cpu: 100m
+                memory: 512M
+              limits:
+                memory: 2048M
+            securityContext:
+              runAsUser: 10000
+              runAsGroup: 10000
+              runAsNonRoot: true
+    service:
+      romm:
+        controller: *app
+        ports:
+          http:
+            port: 8080
+    persistence:
+      data:
+        enabled: true
+        storageClass: nfs-csi
+        accessMode: ReadWriteMany
+        size: 10Gi
+        globalMounts:
+          - path: /romm/resources
+            subPath: resources
+          - path: /romm/assets
+            subPath: assets
+          - path: /romm/config
+            subPath: config
+          - path: /redis-data
+            subPath: redis-data
+      media:
+        enabled: true
+        existingClaim: nfs-media-pvc
+        globalMounts:
+          - path: /romm/library
+            subPath: games # romarr LIBRARY_PATH=/media/games; expects games/roms/<platform>

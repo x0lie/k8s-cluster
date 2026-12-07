@@ -1,0 +1,29 @@
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: romm
+  annotations:
+    gethomepage.dev/enabled: "true"
+    gethomepage.dev/name: RomM
+    gethomepage.dev/group: Media
+    gethomepage.dev/icon: romm.png
+    gethomepage.dev/description: Rom Player
+    gethomepage.dev/href: https://romm.${SECRET_DOMAIN}
+spec:
+  parentRefs:
+    - name: internal
+      namespace: network
+      sectionName: websecure
+  hostnames:
+    - "romm.${SECRET_DOMAIN}"
+  rules:
+    - filters:
+        - type: ExtensionRef
+          extensionRef:
+            group: traefik.io
+            kind: Middleware
+            name: chain-no-auth-restrict-networks
+      backendRefs:
+        - name: romm
+          port: 8080

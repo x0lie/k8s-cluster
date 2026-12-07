@@ -1,0 +1,49 @@
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: romm
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: romm
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            app.kubernetes.io/instance: traefik-internal-network
+            io.kubernetes.pod.namespace: network
+        - matchLabels:
+            app.kubernetes.io/name: romarr
+            io.kubernetes.pod.namespace: media
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            app.kubernetes.io/name: crunchy-postgres-pgbouncer
+            io.kubernetes.pod.namespace: database
+      toPorts:
+        - ports:
+            - port: "5432"
+              protocol: TCP
+    - toFQDNs:
+        # IGDB
+        - matchName: id.twitch.tv
+        - matchName: api.igdb.com
+        - matchName: images.igdb.com
+        # ScreenScraper (API + media mirrors)
+        - matchPattern: "*.screenscraper.fr"
+        - matchName: screenscraper.fr
+        - matchName: retroachievements.org
+        - matchName: media.retroachievements.org
+        - matchName: www.steamgriddb.com
+        - matchPattern: "*.steamgriddb.com"
+        - matchName: hasheous.org
+        - matchName: playmatch.retrorealm.dev
+        - matchName: gamesdb.launchbox-app.com
+        - matchName: images.launchbox-app.com
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP

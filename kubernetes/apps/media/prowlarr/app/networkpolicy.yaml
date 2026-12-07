@@ -18,6 +18,9 @@ spec:
             app.kubernetes.io/name: radarr
             io.kubernetes.pod.namespace: media
         - matchLabels:
+            app.kubernetes.io/name: romarr
+            io.kubernetes.pod.namespace: media
+        - matchLabels:
             app.kubernetes.io/name: notifiarr
             io.kubernetes.pod.namespace: media
       toPorts:

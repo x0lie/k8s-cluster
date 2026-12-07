@@ -97,6 +97,11 @@ spec:
         - sonarr-log
       password:
         type: AlphaNumeric
+    - name: romm
+      databases:
+        - romm
+      password:
+        type: AlphaNumeric
 
   backups:
     pgbackrest:
