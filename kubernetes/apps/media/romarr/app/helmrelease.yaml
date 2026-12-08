@@ -35,7 +35,7 @@ spec:
             env:
               TZ: ${TIMEZONE}
               UMASK: "022"
-              LIBRARY_PATH: "/media/games"
+              LIBRARY_PATH: "/media/games/roms"
               LIBRARY_KIND: "romm"
               LIBRARY_URL: http://romm.media.svc.cluster.local:8080
               LIBRARY_USERNAME: romarr
