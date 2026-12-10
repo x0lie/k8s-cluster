@@ -199,6 +199,16 @@ else:
 # "error" includes running out of disk. free already subtracts what these still need,
 # so free > 0 means they all fit at once.
 errored = [t for t in torrents if t.state == "error"]
+if errored and free > 0 and not DRY_RUN:
+    # The NFS server (ZFS) frees deleted space in the background, so restarting right
+    # after a trim just hits the quota again. Wait until the space actually shows up.
+    deadline = time.time() + 120
+    while (disk_free := shutil.disk_usage(DOWNLOADS).free) < pending and time.time() < deadline:
+        time.sleep(5)
+    if disk_free < pending:
+        print(f"Only {disk_free / GiB:.1f} GiB actually free so far, "
+              f"{pending / GiB:.1f} GiB needed: leaving errored torrents for the next run")
+        errored = []
 if errored and free > 0:
     for t in errored:
         print(f"{ACT}START {t.name[:60]} ({t.amount_left / GiB:.1f} GiB left)")
