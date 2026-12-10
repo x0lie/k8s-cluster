@@ -6,6 +6,10 @@ space, lowest ratio/day first, until TARGET_FREE is reached. With equal shares,
 this keeps every tracker at ~1/N of the space.
 Torrents that haven't met the tracker's minimums (ratio or seed time) are never deleted.
 
+Torrents not in POOLS are assumed public and go in the PUBLIC pool, which
+is trimmed before any tracker pool. Ones qBittorrent flags as private are left alone
+and warned about instead, since that usually means a private tracker is missing a pool.
+
 Free space counts every incomplete torrent's remaining bytes, whatever its state,
 so queued, stopped and errored downloads still push trimming. Once everything
 still downloading fits, errored torrents (e.g. from a full disk) are started again.
@@ -23,8 +27,9 @@ DRY_RUN = os.getenv("DRY_RUN", "true").lower() != "false"
 POOLS = [
     {"tag": "iptorrents", "min_ratio": 1.1, "min_seeding_hours": 337},
     {"tag": "torrentday", "min_ratio": 1.1, "min_seeding_hours": 73},
-    {"tag": "back-ups", "min_ratio": 9999, "min_seeding_hours": 73},
+    {"tag": "back-ups", "min_ratio": float("inf"), "min_seeding_hours": 73},
 ]
+PUBLIC = {"tag": "public", "min_ratio": float("inf"), "min_seeding_hours": 3}
 
 GiB = 1024**3
 MIN_FREE = 100 * GiB
@@ -89,14 +94,9 @@ def safe_to_sweep(path, save_path):
                for root in (save_path, os.path.realpath(SWEEP_ROOT)))
 
 
-torrents = client.torrents_info()
-
-pools = []
-for cfg in POOLS:
+def build_pool(cfg, members):
     complete, in_progress = [], 0
-    for t in torrents:
-        if cfg["tag"] not in tags(t):
-            continue
+    for t in members:
         record_history(t)
         if t.progress < 1:
             in_progress += t.size
@@ -110,7 +110,23 @@ for cfg in POOLS:
             "eligible": t.ratio >= cfg["min_ratio"] or hours >= cfg["min_seeding_hours"],
         })
     complete.sort(key=lambda x: x["ratio_day"])  # lowest first
-    pools.append({**cfg, "complete": complete, "in_progress": in_progress})
+    return {**cfg, "complete": complete, "in_progress": in_progress}
+
+
+torrents = client.torrents_info()
+
+pool_tags = {cfg["tag"] for cfg in POOLS}
+unpooled = [t for t in torrents if not tags(t) & pool_tags]
+unknown_private = [t for t in unpooled if t.get("private") is True]
+public_pool = build_pool(PUBLIC, [t for t in unpooled if t.get("private") is not True])
+pools = [public_pool] + [build_pool(cfg, [t for t in torrents if cfg["tag"] in tags(t)])
+                         for cfg in POOLS]
+
+if unknown_private:
+    print(f"WARNING: {len(unknown_private)} private torrents match no pool and will never "
+          "be trimmed - add a pool for their tracker:")
+    for t in unknown_private:
+        print(f"  {t.name[:60]} (tags: {t.tags or '-'})")
 
 
 def usage(p):
@@ -173,7 +189,8 @@ else:
             print(f"WARNING: still {(TARGET_FREE - free) / GiB:.1f} GiB short of target, "
                   "but no eligible torrents remain")
             break
-        p = max(candidates, key=usage)  # equal shares -> biggest user gives up space
+        # public goes first; then equal shares -> biggest user gives up space
+        p = public_pool if public_pool in candidates else max(candidates, key=usage)
         x = next(x for x in p["complete"] if x["eligible"] and x["frees"])
         if delete(p, x):
             free += x["size"]
