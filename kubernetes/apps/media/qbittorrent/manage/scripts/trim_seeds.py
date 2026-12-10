@@ -111,12 +111,6 @@ for cfg in POOLS:
     complete.sort(key=lambda x: x["ratio_day"])  # lowest first
     pools.append({**cfg, "complete": complete, "in_progress": in_progress})
 
-# write then rename, so a crash mid-write can't corrupt the history
-tmp = HISTORY_FILE + ".tmp"
-with open(tmp, "w") as f:
-    json.dump(new_history, f)
-os.replace(tmp, HISTORY_FILE)
-
 
 def usage(p):
     # bytes this pool occupies (or will, once downloads finish) that deletion can free
@@ -194,3 +188,16 @@ if errored and free > 0:
         client.torrents_start(torrent_hashes=[t.hash for t in errored])
 elif errored:
     print(f"{len(errored)} errored torrents left stopped: they don't all fit yet")
+
+# Write then rename, so a crash mid-write can't corrupt the history.
+tmp = HISTORY_FILE + ".tmp"
+try:
+    with open(tmp, "w") as f:
+        json.dump(new_history, f)
+    os.replace(tmp, HISTORY_FILE)
+except OSError as e:
+    print(f"WARNING: could not save seed history: {e!r}")
+    try:
+        os.remove(tmp)
+    except OSError:
+        pass
