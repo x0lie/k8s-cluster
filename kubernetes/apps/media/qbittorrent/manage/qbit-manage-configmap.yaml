@@ -16,6 +16,7 @@ data:
       manual: /downloads/complete/manual/*
       series: /downloads/complete/series/*
       movies: /downloads/complete/movies/*
+      games: /downloads/complete/games/*
       ratio: /downloads/complete/ratio/*
 
     tracker:
@@ -29,3 +30,5 @@ data:
         tag: torrentday
       jumbohostpro.eu:
         tag: torrentday
+      back-ups.me:
+        tag: back-ups

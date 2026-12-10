@@ -23,6 +23,7 @@ DRY_RUN = os.getenv("DRY_RUN", "true").lower() != "false"
 POOLS = [
     {"tag": "iptorrents", "min_ratio": 1.1, "min_seeding_hours": 337},
     {"tag": "torrentday", "min_ratio": 1.1, "min_seeding_hours": 73},
+    {"tag": "back-ups", "min_ratio": 9999, "min_seeding_hours": 73},
 ]
 
 GiB = 1024**3
