@@ -27,8 +27,9 @@ spec:
         annotations:
           secret.reloader.stakater.com/reload: sabnzbd-pia
 
-        containers:
+        initContainers:
           pia-tun:
+            restartPolicy: Always
             image:
               repository: ghcr.io/x0lie/pia-tun
               tag: develop@sha256:17a25914c103fde27123a8cca5a8df048db4dd0f9cd6f49de5459d98404af16e
@@ -37,7 +38,7 @@ spec:
               LOG_LEVEL: "debug"
               BOOTSTRAP_DNS: "10.96.0.10"
               DNS: "tls://one.one.one.one, dns9.quad9.net"
-              LOCAL_NETWORKS: "10.69.0.0/16, 10.96.0.10/32"
+              LOCAL_NETWORKS: "all"
               SOCKS5_ENABLED: "true"
             envFrom:
               - secretRef:
@@ -56,8 +57,18 @@ spec:
                   - NET_ADMIN
                 drop:
                   - ALL
+            probes:
+              startup:
+                enabled: true
+                type: HTTP
+                path: /ready
+                port: &metricsPort 9090
+                spec:
+                  periodSeconds: 1
+                  failureThreshold: 20
+
+        containers:
           sabnzbd:
-            dependsOn: pia-tun
             image:
               repository: ghcr.io/home-operations/sabnzbd
               tag: 5.1.3@sha256:07790a7829201d9ea302e8b862078beac4b1a07003fe8359e3f069b6bcd84a95
@@ -86,15 +97,15 @@ spec:
           socks5:
             port: 1080
           metrics:
-            port: 9090
+            port: *metricsPort
     persistence:
       config:
         enabled: true
-        storageClass: nfs-csi          # Dynamic PVC in /kubernetes/appdata
+        storageClass: nfs-csi
         accessMode: ReadWriteMany
         size: 2Gi
       media:
         enabled: true
-        existingClaim: nfs-media-pvc   # Uses static PVC for /kubernetes/media
+        existingClaim: nfs-media-pvc
       tmp:
         type: emptyDir

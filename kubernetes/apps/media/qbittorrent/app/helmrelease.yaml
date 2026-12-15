@@ -19,8 +19,9 @@ spec:
       qbittorrent:
         annotations:
           secret.reloader.stakater.com/reload: qbittorrent-pia
-        containers:
+        initContainers:
           pia-tun:
+            restartPolicy: Always
             image:
               repository: ghcr.io/x0lie/pia-tun
               tag: develop@sha256:17a25914c103fde27123a8cca5a8df048db4dd0f9cd6f49de5459d98404af16e
@@ -29,7 +30,7 @@ spec:
               LOG_LEVEL: "debug"
               BOOTSTRAP_DNS: "10.96.0.10"
               DNS: "tls://one.one.one.one, dns9.quad9.net"
-              LOCAL_NETWORKS: "10.69.0.0/16"
+              LOCAL_NETWORKS: "all"
               PS_CLIENT: "qbittorrent"
             envFrom:
               - secretRef:
@@ -47,9 +48,18 @@ spec:
                   - NET_ADMIN
                 drop:
                   - ALL
+            probes:
+              startup:
+                enabled: true
+                type: HTTP
+                path: /ready
+                port: &metricsPort 9090
+                spec:
+                  periodSeconds: 1
+                  failureThreshold: 20
 
+        containers:
           qbittorrent:
-            dependsOn: [pia-tun]
             image:
               repository: ghcr.io/home-operations/qbittorrent
               tag: 5.3.0
@@ -78,7 +88,7 @@ spec:
           http:
             port: 8080
           metrics:
-            port: 9090
+            port: *metricsPort
 
     serviceMonitor:
       app:
