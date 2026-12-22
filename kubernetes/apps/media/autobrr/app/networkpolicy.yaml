@@ -56,3 +56,11 @@ spec:
         - ports:
             - port: "1080"
               protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            app.kubernetes.io/name: qui
+            io.kubernetes.pod.namespace: media
+      toPorts:
+        - ports:
+            - port: "7476"
+              protocol: TCP

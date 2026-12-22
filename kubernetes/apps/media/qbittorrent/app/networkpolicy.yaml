@@ -32,6 +32,9 @@ spec:
         - matchLabels:
             app.kubernetes.io/name: qbit-manage
             io.kubernetes.pod.namespace: media
+        - matchLabels:
+            app.kubernetes.io/name: qui
+            io.kubernetes.pod.namespace: media
       toPorts:
         - ports:
             - port: "8080"

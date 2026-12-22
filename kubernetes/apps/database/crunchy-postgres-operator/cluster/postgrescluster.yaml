@@ -102,6 +102,11 @@ spec:
         - romm
       password:
         type: AlphaNumeric
+    - name: qui
+      databases:
+        - qui
+      password:
+        type: AlphaNumeric
 
   backups:
     pgbackrest:

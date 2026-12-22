@@ -1,0 +1,117 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/bjw-s/helm-charts/main/charts/other/app-template/schemas/helmrelease-helm-v2.schema.json
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: qui
+spec:
+  interval: 30m
+  chart:
+    spec:
+      chart: app-template
+      version: 3.7.3
+      sourceRef:
+        kind: HelmRepository
+        name: bjw-s
+        namespace: flux-system
+  install:
+    remediation:
+      retries: 3
+  upgrade:
+    cleanupOnFail: true
+    remediation:
+      strategy: rollback
+      retries: 3
+  dependsOn:
+    - name: qbittorrent
+      namespace: media
+  values:
+    controllers:
+      qui:
+        strategy: Recreate
+        annotations:
+          secret.reloader.stakater.com/reload: qui-db
+        containers:
+          app:
+            image:
+              repository: ghcr.io/autobrr/qui
+              tag: v1.40.0@sha256:5f84882afaa8ae814b9284355a9dc9858c56b10b5eed0bf174ac8d9143a673d8
+            env:
+              TZ: ${TIMEZONE}
+              QUI__HOST: 0.0.0.0
+              QUI__PORT: &port 7476
+              QUI__METRICS_ENABLED: true
+              QUI__METRICS_HOST: 0.0.0.0
+              QUI__METRICS_PORT: &metricsPort 9074
+              QUI__LOG_LEVEL: INFO
+              QUI__SESSION_COOKIE_SECURE: false
+              QUI__TRACKER_ICONS_FETCH_ENABLED: false
+              QUI__CHECK_FOR_UPDATES: false
+              QUI__DISABLE_SELF_UPDATE: true
+              QUI__DATABASE_ENGINE: postgres
+              GOMEMLIMIT: 921MiB
+            envFrom:
+              - secretRef:
+                  name: qui-db # QUI__DATABASE_DSN
+            probes:
+              liveness:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /healthz/liveness
+                    port: *port
+                  periodSeconds: 10
+                  timeoutSeconds: 1
+                  failureThreshold: 3
+              readiness:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /healthz/readiness
+                    port: *port
+                  periodSeconds: 10
+                  timeoutSeconds: 1
+                  failureThreshold: 3
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities: { drop: ["ALL"] }
+            resources:
+              requests:
+                cpu: 10m
+                memory: 256M
+              limits:
+                memory: 1024M
+    defaultPodOptions:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10000
+        runAsGroup: 10000
+        seccompProfile: { type: RuntimeDefault }
+    service:
+      app:
+        controller: qui
+        ports:
+          http:
+            port: *port
+          metrics:
+            port: *metricsPort
+    serviceMonitor:
+      app:
+        serviceName: qui
+        endpoints:
+          - port: metrics
+    persistence:
+      config:
+        enabled: true
+        storageClass: nfs-csi
+        accessMode: ReadWriteMany
+        size: 2Gi
+      tmp:
+        type: emptyDir
+      downloads:
+        enabled: true
+        existingClaim: nfs-torrents-pvc
+        globalMounts:
+          - path: /downloads

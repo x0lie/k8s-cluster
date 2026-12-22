@@ -1,0 +1,29 @@
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: qui
+  annotations:
+    gethomepage.dev/enabled: "true"
+    gethomepage.dev/name: qui
+    gethomepage.dev/group: Media
+    gethomepage.dev/icon: qui.png
+    gethomepage.dev/description: qBittorrent UI & Cross-Seed
+    gethomepage.dev/href: https://qui.${SECRET_DOMAIN}
+spec:
+  parentRefs:
+    - name: internal
+      namespace: network
+      sectionName: websecure
+  hostnames:
+    - "qui.${SECRET_DOMAIN}"
+  rules:
+    - filters:
+        - type: ExtensionRef
+          extensionRef:
+            group: traefik.io
+            kind: Middleware
+            name: chain-no-auth-restrict-networks
+      backendRefs:
+        - name: qui
+          port: 7476
