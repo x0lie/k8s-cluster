@@ -83,13 +83,3 @@ spec:
           - path: /config/log
       tmp:
         type: emptyDir
-      arr-filter:
-        enabled: true
-        type: configMap
-        name: arr-filter
-        defaultMode: 0755
-        advancedMounts:
-          autobrr:
-            main:
-              - path: /scripts/arr-filter.sh
-                subPath: arr-filter.sh
