@@ -15,6 +15,9 @@ spec:
             app.kubernetes.io/name: prowlarr
             io.kubernetes.pod.namespace: media
         - matchLabels:
+            app.kubernetes.io/name: autobrr
+            io.kubernetes.pod.namespace: media
+        - matchLabels:
             app.kubernetes.io/name: notifiarr
             io.kubernetes.pod.namespace: media
         - matchLabels:
