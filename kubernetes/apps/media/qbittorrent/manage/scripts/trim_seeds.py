@@ -9,10 +9,13 @@ which can be deleted at any time.
 
 Ratio/day is measured over the recent window: the upload per day of every member,
 added up, divided by the group's size. Cross-seeded content scores higher because
-it seeds in more places. While free space is below MIN_FREE, delete from whichever
-pool uses the most space, lowest ratio/day first, until TARGET_FREE is reached.
-With equal shares, this keeps every tracker at ~1/N of the space. Groups whose
-origin hasn't met its tracker's minimums (ratio or seed time) are never deleted.
+it seeds in more places. A group's space is split evenly between its members, each
+share counting toward that member's pool, so pools show each tracker's seeding
+presence and still add up to the real disk use. While free space is below MIN_FREE,
+delete from whichever pool uses the most space, lowest ratio/day first, until
+TARGET_FREE is reached. With equal shares, this keeps every tracker at ~1/N of the
+space. Groups whose origin hasn't met its tracker's minimums (ratio or seed time)
+are never deleted.
 
 Torrents not in POOLS are assumed public and go in the PUBLIC pool, which is
 trimmed before any tracker pool. Groups whose origin qBittorrent flags as private
@@ -28,7 +31,7 @@ import json
 import os
 import shutil
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 from qbittorrentapi import Client
 
@@ -155,15 +158,30 @@ for f in disk_files.values():
     group_files[find(f["hash"])].append(f)
 
 
+def share_pool(t, owner_pool):
+    """The pool a member's share of its group's space counts toward.
+
+    Members only count toward tracker pools: an origin that's public counts as
+    public through owner_pool, and so does anything without a tracker pool yet
+    (a cross-seed qbit-manage hasn't tagged, or one from a public tracker).
+    """
+    cfg = pool_cfg(t)
+    return cfg["tag"] if cfg in POOLS else owner_pool
+
+
 def build_group(members, files):
     origins = [t for t in members if CROSS_TAG not in tags(t)]
     owners = sorted(origins or members, key=lambda t: t.added_on)
     cfgs = [pool_cfg(t) for t in owners]
+    pool = None if None in cfgs else cfgs[0]["tag"]
     size = max([sum(f["size"] for f in files)] + [t.size for t in members])
+    counts = Counter(share_pool(t, pool) for t in members) if pool else {}
     return {
         "members": members,
         "owner": owners[0],
-        "pool": None if None in cfgs else cfgs[0]["tag"],
+        "pool": pool,
+        # pool tag -> fraction of the group's space it's charged, split evenly by member
+        "shares": {tag: n / len(members) for tag, n in counts.items()},
         "complete": all(t.progress >= 1 for t in members),
         "on_disk": bool(files),
         "size": size,
@@ -194,13 +212,14 @@ if missing:
     for g in missing:
         print(f"  {g['owner'].name[:60]} ({g['owner'].state})")
 
+# a group with members in several pools is listed in each of them
 pools = []
 for cfg in [PUBLIC] + POOLS:
-    mine = [g for g in groups if g["pool"] == cfg["tag"]]
+    mine = [g for g in groups if cfg["tag"] in g["shares"]]
     pools.append({
         **cfg,
         "groups": sorted((g for g in mine if g["complete"]), key=lambda g: g["ratio_day"]),
-        "in_progress": sum(g["size"] for g in mine if not g["complete"]),
+        "downloading": [g for g in mine if not g["complete"]],
     })
 public_pool = pools[0]
 
@@ -209,14 +228,25 @@ def deletable(g):
     return g["eligible"] and g["copied"] and g["freed"] > 0
 
 
+def footprint(g):
+    # bytes the group occupies (or will, once downloads finish) that deletion can free
+    if not g["complete"]:
+        return g["size"]
+    return g["freed"] if g["copied"] else 0
+
+
 def usage(p):
-    # bytes this pool occupies (or will, once downloads finish) that deletion can free
-    return p["in_progress"] + sum(g["freed"] for g in p["groups"] if g["copied"])
+    return sum(footprint(g) * g["shares"][p["tag"]] for g in p["groups"] + p["downloading"])
+
+
+def in_progress(p):
+    return sum(g["size"] * g["shares"][p["tag"]] for g in p["downloading"])
 
 
 def delete(p, g):
     """Delete every torrent in group g and their files. Returns whether it was deleted."""
-    p["groups"].remove(g)
+    for q in pools:  # every pool it has a share in gives that share up
+        q["groups"] = [x for x in q["groups"] if x is not g]
     o = g["owner"]
     sweeps = {t.content_path for t in g["members"] if safe_to_sweep(t.content_path, t.save_path)}
     print(f"{ACT}DELETE [{p['tag']}] {o.name[:60]} ({g['freed'] / GiB:.1f} GiB, "
@@ -250,17 +280,25 @@ def delete(p, g):
 
 
 for p in pools:
-    print(f"\n=== {p['tag']}: {len(p['groups'])} complete, "
-          f"{usage(p) / GiB:.1f} GiB, {p['in_progress'] / GiB:.1f} GiB downloading ===")
+    # each group is listed once, under its origin's pool; a member's row shows its own
+    # share of the space, which counts toward that member's pool
+    owned = [g for g in p["groups"] if g["pool"] == p["tag"]]
+    elsewhere = sum(round(g["shares"][p["tag"]] * len(g["members"]))
+                    for g in p["groups"] if g["pool"] != p["tag"])
+    print(f"\n=== {p['tag']}: {len(owned)} complete"
+          f"{f' + {elsewhere} cross-seeds' if elsewhere else ''}, "
+          f"{usage(p) / GiB:.1f} GiB, {in_progress(p) / GiB:.1f} GiB downloading ===")
     print(f"{'Name':<50} {'GiB':>7} {'Ratio/day':>9} {'Ratio':>6} {'Hours':>7}  Eligible")
-    for g in reversed(p["groups"]):
-        o = g["owner"]
-        print(f"{o.name[:49]:<50} {g['freed'] / GiB:>7.1f} {g['ratio_day']:>9.4f} "
+    for g in reversed(owned):
+        o, member_gib = g["owner"], footprint(g) / len(g["members"]) / GiB
+        # ratio/day here is the whole group's, which trimming goes by
+        print(f"{o.name[:49]:<50} {member_gib:>7.1f} {g['ratio_day']:>9.4f} "
               f"{o.ratio:>6.2f} {o.seeding_time / 3600:>7.1f}  {g['eligible']}")
         for t in g["members"]:
-            if t is not o:
-                label = f"  + {(pool_cfg(t) or {'tag': '?'})['tag']} cross-seed"
-                print(f"{label:<50} {'':>7} {upload_per_day(t) / max(g['size'], 1):>9.4f} "
+            if t is not o:  # ratio/day here is this member's part of the group's
+                label = f"  + {share_pool(t, g['pool'])} cross-seed"
+                print(f"{label:<50} {member_gib:>7.1f} "
+                      f"{upload_per_day(t) / max(g['size'], 1):>9.4f} "
                       f"{t.ratio:>6.2f} {t.seeding_time / 3600:>7.1f}")
 
 disk_free = shutil.disk_usage(DOWNLOADS).free
