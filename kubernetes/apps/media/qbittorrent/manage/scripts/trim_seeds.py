@@ -1,14 +1,23 @@
 """Free up space by deleting the seeding torrents with the lowest ratio gain per day.
 
-Ratio/day is measured over the recent window (upload / size / days seeded).
-While free space is below MIN_FREE, delete from whichever tracker uses the most
-space, lowest ratio/day first, until TARGET_FREE is reached. With equal shares,
-this keeps every tracker at ~1/N of the space.
-Torrents that haven't met the tracker's minimums (ratio or seed time) are never deleted.
+Torrents that share files on disk (qui cross-seeds are hardlinks to the original's
+files) form a group, and a group is kept or deleted as one item: deleting part of
+it frees nothing. Its origin is the member without the cross-seed tag; the origin's
+pool and minimums decide for the whole group, since cross-seeds downloaded nothing
+and have no requirements. A group whose origin is gone is owned by its cross-seeds,
+which can be deleted at any time.
 
-Torrents not in POOLS are assumed public and go in the PUBLIC pool, which
-is trimmed before any tracker pool. Ones qBittorrent flags as private are left alone
-and warned about instead, since that usually means a private tracker is missing a pool.
+Ratio/day is measured over the recent window: the upload per day of every member,
+added up, divided by the group's size. Cross-seeded content scores higher because
+it seeds in more places. While free space is below MIN_FREE, delete from whichever
+pool uses the most space, lowest ratio/day first, until TARGET_FREE is reached.
+With equal shares, this keeps every tracker at ~1/N of the space. Groups whose
+origin hasn't met its tracker's minimums (ratio or seed time) are never deleted.
+
+Torrents not in POOLS are assumed public and go in the PUBLIC pool, which is
+trimmed before any tracker pool. Groups whose origin qBittorrent flags as private
+are left alone and warned about instead, since that usually means a private
+tracker is missing a pool.
 
 Free space counts every incomplete torrent's remaining bytes, whatever its state,
 so queued, stopped and errored downloads still push trimming. Once everything
@@ -19,6 +28,7 @@ import json
 import os
 import shutil
 import time
+from collections import defaultdict
 
 from qbittorrentapi import Client
 
@@ -37,6 +47,8 @@ TARGET_FREE = 120 * GiB
 
 # manual torrents are only deletable once copy_manual.py has copied them to the media share
 MANUAL_CATEGORY, COPIED_TAG = "manual", "copied"
+# qui tags every cross-seed it adds, and puts it in "<category>.cross"
+CROSS_TAG, CROSS_SUFFIX = "cross-seed", ".cross"
 
 DOWNLOADS = "/downloads"
 SWEEP_ROOT = "/downloads/complete"  # never sweep leftovers outside this
@@ -66,19 +78,30 @@ def tags(t):
     return set(t.tags.split(", ")) if t.tags else set()
 
 
-def ratio_per_day(t):
+def pool_cfg(t):
+    """The pool a torrent's own tags put it in; None for a private torrent with no pool."""
+    return next((cfg for cfg in POOLS if cfg["tag"] in tags(t)),
+                None if t.get("private") is True else PUBLIC)
+
+
+def upload_per_day(t):
     # Baseline is the newest snapshot from before the window, so failed runs widen
     # the measurement. Without one (new torrent, lost history), use lifetime stats.
     older = [e for e in history.get(t.hash, []) if e["ts"] <= now - WINDOW_S]
     base = max(older, key=lambda e: e["ts"]) if older else {"up": 0, "st": 0}
     d_up, d_st = t.uploaded - base["up"], t.seeding_time - base["st"]
-    days = max(d_st / 86400, 1 / 24)  # floor at 1h so fresh torrents don't explode
-    return d_up / max(t.size, 1) / days
+    return d_up / max(d_st / 86400, 1 / 24)  # floor at 1h so fresh torrents don't explode
 
 
 def record_history(t):
     entries = history.get(t.hash, []) + [{"ts": now, "up": t.uploaded, "st": t.seeding_time}]
     new_history[t.hash] = [e for e in entries if e["ts"] >= now - HISTORY_KEEP_S]
+
+
+def meets_minimums(t):
+    cfg = pool_cfg(t)
+    return cfg is not None and (t.ratio >= cfg["min_ratio"]
+                                or t.seeding_time / 3600 >= cfg["min_seeding_hours"])
 
 
 def safe_to_sweep(path, save_path):
@@ -94,69 +117,132 @@ def safe_to_sweep(path, save_path):
                for root in (save_path, os.path.realpath(SWEEP_ROOT)))
 
 
-def build_pool(cfg, members):
-    complete, in_progress = [], 0
-    for t in members:
-        record_history(t)
-        if t.progress < 1:
-            in_progress += t.size
-            continue
-        frees = t.category != MANUAL_CATEGORY or COPIED_TAG in tags(t)
-        hours = t.seeding_time / 3600
-        complete.append({
-            "hash": t.hash, "name": t.name, "size": t.size, "category": t.category,
-            "path": t.content_path, "save_path": t.save_path, "ratio": t.ratio,
-            "hours": hours, "ratio_day": ratio_per_day(t), "frees": frees,
-            "eligible": t.ratio >= cfg["min_ratio"] or hours >= cfg["min_seeding_hours"],
-        })
-    complete.sort(key=lambda x: x["ratio_day"])  # lowest first
-    return {**cfg, "complete": complete, "in_progress": in_progress}
-
-
 torrents = client.torrents_info()
+for t in torrents:
+    record_history(t)
 
-pool_tags = {cfg["tag"] for cfg in POOLS}
-unpooled = [t for t in torrents if not tags(t) & pool_tags]
-unknown_private = [t for t in unpooled if t.get("private") is True]
-public_pool = build_pool(PUBLIC, [t for t in unpooled if t.get("private") is not True])
-pools = [public_pool] + [build_pool(cfg, [t for t in torrents if cfg["tag"] in tags(t)])
-                         for cfg in POOLS]
+# Group torrents that share any file on disk (same inode: hardlinked, or the same path).
+parent = {t.hash: t.hash for t in torrents}
 
+
+def find(h):
+    while parent[h] != h:
+        parent[h] = parent[parent[h]]
+        h = parent[h]
+    return h
+
+
+disk_files = {}  # (dev, inode) -> {"size", "nlink", "paths", "hash"}
+for t in torrents:
+    for f in client.torrents_files(t.hash):
+        path = os.path.join(t.save_path, f.name)
+        try:
+            st = os.stat(path)
+        except OSError:  # not on disk (yet), e.g. still downloading to another folder
+            continue
+        key = (st.st_dev, st.st_ino)
+        if key in disk_files:
+            disk_files[key]["paths"].add(os.path.realpath(path))
+            parent[find(t.hash)] = find(disk_files[key]["hash"])
+        else:
+            disk_files[key] = {"size": st.st_size, "nlink": st.st_nlink,
+                               "paths": {os.path.realpath(path)}, "hash": t.hash}
+
+group_members, group_files = defaultdict(list), defaultdict(list)
+for t in torrents:
+    group_members[find(t.hash)].append(t)
+for f in disk_files.values():
+    group_files[find(f["hash"])].append(f)
+
+
+def build_group(members, files):
+    origins = [t for t in members if CROSS_TAG not in tags(t)]
+    owners = sorted(origins or members, key=lambda t: t.added_on)
+    cfgs = [pool_cfg(t) for t in owners]
+    size = max([sum(f["size"] for f in files)] + [t.size for t in members])
+    return {
+        "members": members,
+        "owner": owners[0],
+        "pool": None if None in cfgs else cfgs[0]["tag"],
+        "complete": all(t.progress >= 1 for t in members),
+        "on_disk": bool(files),
+        "size": size,
+        # a file's space only comes back once every link to it is gone, so links
+        # outside the group (orphaned link trees, the media library) keep it
+        "freed": sum(f["size"] for f in files if f["nlink"] <= len(f["paths"])),
+        "ratio_day": sum(upload_per_day(t) for t in members) / max(size, 1),
+        # cross-seeds downloaded nothing, so only origins have minimums
+        "eligible": all(meets_minimums(t) for t in origins),
+        "copied": all(t.category.removesuffix(CROSS_SUFFIX) != MANUAL_CATEGORY
+                      or COPIED_TAG in tags(t) for t in owners),
+    }
+
+
+groups = [build_group(group_members[k], group_files[k]) for k in group_members]
+
+unknown_private = [g for g in groups if g["pool"] is None]
 if unknown_private:
     print(f"WARNING: {len(unknown_private)} private torrents match no pool and will never "
           "be trimmed - add a pool for their tracker:")
-    for t in unknown_private:
-        print(f"  {t.name[:60]} (tags: {t.tags or '-'})")
+    for g in unknown_private:
+        o = g["owner"]
+        print(f"  {o.name[:60]} (tags: {o.tags or '-'})")
+
+missing = [g for g in groups if g["complete"] and not g["on_disk"]]
+if missing:
+    print(f"WARNING: {len(missing)} complete torrents have no files on disk and are skipped:")
+    for g in missing:
+        print(f"  {g['owner'].name[:60]} ({g['owner'].state})")
+
+pools = []
+for cfg in [PUBLIC] + POOLS:
+    mine = [g for g in groups if g["pool"] == cfg["tag"]]
+    pools.append({
+        **cfg,
+        "groups": sorted((g for g in mine if g["complete"]), key=lambda g: g["ratio_day"]),
+        "in_progress": sum(g["size"] for g in mine if not g["complete"]),
+    })
+public_pool = pools[0]
+
+
+def deletable(g):
+    return g["eligible"] and g["copied"] and g["freed"] > 0
 
 
 def usage(p):
     # bytes this pool occupies (or will, once downloads finish) that deletion can free
-    return p["in_progress"] + sum(x["size"] for x in p["complete"] if x["frees"])
+    return p["in_progress"] + sum(g["freed"] for g in p["groups"] if g["copied"])
 
 
-def delete(p, x):
-    """Delete torrent x and its files. Returns whether it was deleted."""
-    p["complete"].remove(x)
-    path = x["path"]
-    sweep = safe_to_sweep(path, x["save_path"])
-    print(f"{ACT}DELETE [{p['tag']}] {x['name'][:60]} ({x['size'] / GiB:.1f} GiB, "
-          f"{x['ratio_day']:.4f} ratio/day, ratio {x['ratio']:.2f})"
-          f"{'' if sweep else ' - no leftover sweep, not inside its own folder'}")
+def delete(p, g):
+    """Delete every torrent in group g and their files. Returns whether it was deleted."""
+    p["groups"].remove(g)
+    o = g["owner"]
+    sweeps = {t.content_path for t in g["members"] if safe_to_sweep(t.content_path, t.save_path)}
+    print(f"{ACT}DELETE [{p['tag']}] {o.name[:60]} ({g['freed'] / GiB:.1f} GiB, "
+          f"{g['ratio_day']:.4f} ratio/day, ratio {o.ratio:.2f})"
+          f"{'' if o.content_path in sweeps else ' - no leftover sweep, not inside its own folder'}")
+    for t in g["members"]:
+        if t is not o:
+            print(f"  with [{', '.join(sorted(tags(t))) or '-'}] {t.name[:60]} "
+                  f"(ratio {t.ratio:.2f})")
     if DRY_RUN:
         return True
+    hashes = [t.hash for t in g["members"]]
     try:
-        # qBittorrent removes exactly the torrent's own files, so this is safe
+        # qBittorrent removes exactly the torrents' own files, so this is safe
         # even for torrents without a root folder
-        client.torrents_delete(delete_local_files=True, torrent_hashes=x["hash"])
-        # deletion is async: wait for qBittorrent to drop it before sweeping leftovers
+        client.torrents_delete(delete_local_files=True, torrent_hashes=hashes)
+        # deletion is async: wait for qBittorrent to drop them before sweeping leftovers
         for _ in range(30):
-            if not client.torrents_info(torrent_hashes=x["hash"]):
+            if not client.torrents_info(torrent_hashes=hashes):
                 break
             time.sleep(1)
         # anything qBittorrent didn't own (unpacked archives etc.)
-        if sweep and os.path.isdir(path):
-            print(f"  removing leftovers: {path}")
-            shutil.rmtree(path, ignore_errors=True)  # qBittorrent may still be deleting underneath
+        for path in sweeps:
+            if os.path.isdir(path):
+                print(f"  removing leftovers: {path}")
+                shutil.rmtree(path, ignore_errors=True)  # qBittorrent may still be deleting underneath
     except Exception as e:
         print(f"  ERROR deleting: {e!r}")
         return False
@@ -164,12 +250,18 @@ def delete(p, x):
 
 
 for p in pools:
-    print(f"\n=== {p['tag']}: {len(p['complete'])} complete, "
+    print(f"\n=== {p['tag']}: {len(p['groups'])} complete, "
           f"{usage(p) / GiB:.1f} GiB, {p['in_progress'] / GiB:.1f} GiB downloading ===")
     print(f"{'Name':<50} {'GiB':>7} {'Ratio/day':>9} {'Ratio':>6} {'Hours':>7}  Eligible")
-    for x in reversed(p["complete"]):
-        print(f"{x['name'][:49]:<50} {x['size'] / GiB:>7.1f} {x['ratio_day']:>9.4f} "
-              f"{x['ratio']:>6.2f} {x['hours']:>7.1f}  {x['eligible']}")
+    for g in reversed(p["groups"]):
+        o = g["owner"]
+        print(f"{o.name[:49]:<50} {g['freed'] / GiB:>7.1f} {g['ratio_day']:>9.4f} "
+              f"{o.ratio:>6.2f} {o.seeding_time / 3600:>7.1f}  {g['eligible']}")
+        for t in g["members"]:
+            if t is not o:
+                label = f"  + {(pool_cfg(t) or {'tag': '?'})['tag']} cross-seed"
+                print(f"{label:<50} {'':>7} {upload_per_day(t) / max(g['size'], 1):>9.4f} "
+                      f"{t.ratio:>6.2f} {t.seeding_time / 3600:>7.1f}")
 
 disk_free = shutil.disk_usage(DOWNLOADS).free
 # every incomplete torrent in any state (queued, stopped, errored...); complete ones are 0
@@ -184,16 +276,16 @@ if free >= MIN_FREE:
 else:
     while free < TARGET_FREE:
         # pools with nothing deletable are skipped, so the next biggest gives up space
-        candidates = [p for p in pools if any(x["eligible"] and x["frees"] for x in p["complete"])]
+        candidates = [p for p in pools if any(deletable(g) for g in p["groups"])]
         if not candidates:
             print(f"WARNING: still {(TARGET_FREE - free) / GiB:.1f} GiB short of target, "
                   "but no eligible torrents remain")
             break
         # public goes first; then equal shares -> biggest user gives up space
         p = public_pool if public_pool in candidates else max(candidates, key=usage)
-        x = next(x for x in p["complete"] if x["eligible"] and x["frees"])
-        if delete(p, x):
-            free += x["size"]
+        g = next(g for g in p["groups"] if deletable(g))
+        if delete(p, g):
+            free += g["freed"]
     print(f"Effective free after trim: {free / GiB:.1f} GiB")
 
 # "error" includes running out of disk. free already subtracts what these still need,
