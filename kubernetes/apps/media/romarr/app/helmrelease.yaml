@@ -31,7 +31,7 @@ spec:
           romarr:
             image:
               repository: ghcr.io/blizzhacker/romarr
-              tag: 1.21.6@sha256:32f686002fa50fc0f33f83dd623f12791cbb47010e597a5441374cae593dba27
+              tag: 1.31.1@sha256:3da36fece71094dca735dda49da04fc366238d29f86ac91ec9163cf585a5b801
             env:
               TZ: ${TIMEZONE}
               UMASK: "022"
