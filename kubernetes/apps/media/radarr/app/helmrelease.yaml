@@ -26,7 +26,7 @@ spec:
             image:
               repository: ghcr.io/home-operations/radarr
               pullPolicy: IfNotPresent
-              tag: 7.0.0@sha256:c044b4df8e7b2546ef389481626a56fabe291575ff2d65481b1555432d6161ff
+              tag: 7.2.0@sha256:fdb20f9fc00c36a098ba237c1d21e296e1234c8754ce07d828be164d19040b45
             env:
               TZ: "America/Detroit"
               RADARR__APPLICATION_URL: "https://radarr.${SECRET_DOMAIN}"
