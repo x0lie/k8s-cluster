@@ -8,7 +8,3 @@ apiVersion: v1alpha1
 kind: VolumeConfig
 name: EPHEMERAL
 $patch: delete
----
-apiVersion: v1alpha1
-kind: FilesystemTrimConfig
-$patch: delete
