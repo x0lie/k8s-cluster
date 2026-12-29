@@ -1,5 +1,0 @@
----
-# New v1.14 defaults, kept off so the nodes behave as before
-apiVersion: v1alpha1
-kind: SecurityProfileConfig
-$patch: delete
