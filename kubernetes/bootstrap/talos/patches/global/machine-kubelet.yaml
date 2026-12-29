@@ -1,13 +1,12 @@
-machine:
-  kubelet:
-    extraMounts:
-      - destination: /var/openebs/local
-        type: bind
-        source: /var/openebs/local
-        options:
-          - bind
-          - rshared
-          - rw
-    nodeIP:
-      validSubnets:
-        - 192.168.1.0/24
+---
+apiVersion: v1alpha1
+kind: KubeNodeConfig
+nodeIP:
+  validSubnets:
+    - 192.168.1.0/24
+---
+# Mounted at /var/mnt/openebs, for the openebs-hostpath storage class
+apiVersion: v1alpha1
+kind: UserVolumeConfig
+name: openebs
+volumeType: directory

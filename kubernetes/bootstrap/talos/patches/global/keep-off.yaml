@@ -1,0 +1,14 @@
+---
+# New v1.14 defaults, kept off so the nodes behave as before
+apiVersion: v1alpha1
+kind: SecurityProfileConfig
+$patch: delete
+---
+apiVersion: v1alpha1
+kind: VolumeConfig
+name: EPHEMERAL
+$patch: delete
+---
+apiVersion: v1alpha1
+kind: FilesystemTrimConfig
+$patch: delete

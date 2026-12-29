@@ -38,7 +38,7 @@ tasks:
         done
         sops exec-file talsecret.sops.yaml "umask 077 && talosctl gen config $CLUSTER_NAME $CLUSTER_ENDPOINT \
           --with-secrets {} \
-          --talos-version v1.13 \
+          --talos-version $TALOS_VERSION \
           --kubernetes-version ${KUBERNETES_VERSION#v} \
           --install-image $INSTALLER:$TALOS_VERSION \
           --install-disk $INSTALL_DISK \
