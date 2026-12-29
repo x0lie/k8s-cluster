@@ -1,0 +1,48 @@
+---
+apiVersion: v1alpha1
+kind: Layer2VIPConfig
+name: 192.168.1.10
+link: ethSel0
+---
+# Allow workloads on control plane nodes
+apiVersion: v1alpha1
+kind: KubeNodeConfig
+taints:
+  node-role.kubernetes.io/control-plane:
+    $patch: delete
+---
+# Cilium replaces kube-proxy
+apiVersion: v1alpha1
+kind: KubeProxyConfig
+enabled: false
+---
+# CoreDNS deployed by Flux
+apiVersion: v1alpha1
+kind: KubeCoreDNSConfig
+enabled: false
+---
+# Disable the default pod security rules
+apiVersion: v1alpha1
+kind: KubeAdmissionControlConfig
+name: PodSecurity
+$patch: delete
+---
+cluster:
+  etcd:
+    extraArgs:
+      # Let Prometheus reach metrics
+      listen-metrics-urls: http://0.0.0.0:2381
+    advertisedSubnets:
+      - 192.168.1.0/24
+---
+# Listen beyond localhost so Prometheus can reach metrics
+apiVersion: v1alpha1
+kind: KubeControllerManagerConfig
+extraArgs:
+  bind-address: 0.0.0.0
+---
+# Listen beyond localhost so Prometheus can reach metrics
+apiVersion: v1alpha1
+kind: KubeSchedulerConfig
+extraArgs:
+  bind-address: 0.0.0.0
