@@ -1,36 +1,48 @@
 ---
 # yaml-language-server: $schema=https://taskfile.dev/schema.json
-version: '3'
+version: "3"
 
 vars:
-  GITHUB_DEPLOY_KEY_FILE: '{{.KUBERNETES_DIR}}/bootstrap/flux/github-deploy-key.sops.yaml'
-  TALHELPER_CLUSTER_DIR: '{{.KUBERNETES_DIR}}/bootstrap/talos/clusterconfig'
-  TALHELPER_SECRET_FILE: '{{.KUBERNETES_DIR}}/bootstrap/talos/talsecret.sops.yaml'
-  TALHELPER_CONFIG_FILE: '{{.KUBERNETES_DIR}}/bootstrap/talos/talconfig.yaml'
+  GITHUB_DEPLOY_KEY_FILE: "{{.KUBERNETES_DIR}}/bootstrap/flux/github-deploy-key.sops.yaml"
+  TALOS_DIR: "{{.KUBERNETES_DIR}}/bootstrap/talos"
+  TALOS_CLUSTER_DIR: "{{.TALOS_DIR}}/clusterconfig"
+  TALOS_SECRET_FILE: "{{.TALOS_DIR}}/talsecret.sops.yaml"
 
 env:
-  TALOSCONFIG: '{{.TALHELPER_CLUSTER_DIR}}/talosconfig'
+  TALOSCONFIG: "{{.TALOS_CLUSTER_DIR}}/talosconfig"
 
 tasks:
-
   talos:
     desc: Bootstrap the Talos cluster
-    dir: '{{.KUBERNETES_DIR}}/bootstrap/talos'
+    dir: "{{.TALOS_DIR}}"
     cmds:
-      - '{{if eq .TALHELPER_SECRET_EXISTS "false"}}talhelper gensecret > {{.TALHELPER_SECRET_FILE}}{{end}}'
-      - '{{if eq .TALHELPER_SECRET_EXISTS "false"}}sops --encrypt --in-place {{.TALHELPER_SECRET_FILE}}{{end}}'
-      - talhelper genconfig --config-file {{.TALHELPER_CONFIG_FILE}} --secret-file {{.TALHELPER_SECRET_FILE}} --out-dir {{.TALHELPER_CLUSTER_DIR}}
-      - talhelper gencommand apply --config-file {{.TALHELPER_CONFIG_FILE}} --out-dir {{.TALHELPER_CLUSTER_DIR}} --extra-flags="--insecure" | bash
-      - until talhelper gencommand bootstrap --config-file {{.TALHELPER_CONFIG_FILE}} --out-dir {{.TALHELPER_CLUSTER_DIR}} | bash; do sleep 10; done
-      - until talhelper gencommand kubeconfig --config-file {{.TALHELPER_CONFIG_FILE}} --out-dir {{.TALHELPER_CLUSTER_DIR}} --extra-flags="{{.ROOT_DIR}} --force" | bash; do sleep 10; done
+      - task: talos-secrets
+      - task: :talos:generate-config
+      - |
+        for file in nodes/*.env; do
+          name=$(basename "$file" .env)
+          ip=$(sed -n 's/^NODE_IP=//p' "$file")
+          talosctl apply-config --insecure --nodes "$ip" --file "clusterconfig/kubernetes-$name.yaml" || exit 1
+        done
+      - until talosctl --talosconfig {{.TALOS_CLUSTER_DIR}}/talosconfig --endpoints {{.FIRST_NODE}} --nodes {{.FIRST_NODE}} bootstrap; do sleep 10; done
+      - until talosctl --talosconfig {{.TALOS_CLUSTER_DIR}}/talosconfig --endpoints {{.FIRST_NODE}} --nodes {{.FIRST_NODE}} kubeconfig {{.ROOT_DIR}} --force; do sleep 10; done
     vars:
-      TALHELPER_SECRET_EXISTS:
-        sh: test -f {{.TALHELPER_SECRET_FILE}} && echo true || echo false
+      FIRST_NODE:
+        sh: sed -n 's/^NODE_IP=//p' {{.TALOS_DIR}}/nodes/*.env | head -n 1
     preconditions:
       - test -f {{.SOPS_CONFIG_FILE}}
-      - test -f {{.SOPS_AGE_KEY_FILE}}
-      - test -f {{.TALHELPER_CONFIG_FILE}}
-      - which talhelper sops
+      - test -f "$SOPS_AGE_KEY_FILE"
+      - which talosctl sops
+
+  # Encrypts before writing, so the secrets are never on disk in plain text
+  talos-secrets:
+    internal: true
+    cmd: |
+      set -o pipefail
+      talosctl gen secrets --force --output-file /dev/stdout \
+        | sops encrypt --filename-override {{.TALOS_SECRET_FILE}} --output {{.TALOS_SECRET_FILE}} /dev/stdin
+    status:
+      - test -f {{.TALOS_SECRET_FILE}}
 
   apps:
     desc: Bootstrap apps into the Talos cluster

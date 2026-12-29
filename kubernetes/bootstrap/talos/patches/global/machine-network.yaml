@@ -2,6 +2,17 @@ machine:
   network:
     disableSearchDomain: true
     nameservers:
-      - 10.96.0.10
-      # - 192.168.1.48
-      # - 1.1.1.1
+      - 1.1.1.1
+      - 8.8.8.8
+---
+apiVersion: v1alpha1
+kind: Layer2VIPConfig
+name: 192.168.1.10
+link: ethSel0
+---
+apiVersion: v1alpha1
+kind: LinkConfig
+name: ethSel0
+mtu: 1500
+routes:
+  - gateway: 192.168.1.1

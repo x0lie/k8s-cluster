@@ -1,83 +1,153 @@
 ---
 # yaml-language-server: $schema=https://taskfile.dev/schema.json
-version: '3'
+version: "3"
 
 vars:
-  TALHELPER_CLUSTER_DIR: '{{.KUBERNETES_DIR}}/bootstrap/talos/clusterconfig'
-  TALHELPER_CONFIG_FILE: '{{.KUBERNETES_DIR}}/bootstrap/talos/talconfig.yaml'
-  TALHELPER_SECRET_FILE: '{{.KUBERNETES_DIR}}/bootstrap/talos/talsecret.sops.yaml'
-  TALOSCONFIG: '{{.TALHELPER_CLUSTER_DIR}}/talosconfig'
+  TALOS_DIR: "{{.KUBERNETES_DIR}}/bootstrap/talos"
+  TALOS_CLUSTER_DIR: "{{.TALOS_DIR}}/clusterconfig"
+  TALOSCONFIG: "{{.TALOS_CLUSTER_DIR}}/talosconfig"
+  # Every file in nodes/ is a node
+  TALOS_NODES:
+    sh: cd '{{.TALOS_DIR}}/nodes' && for file in *.env; do echo "${file%.env}"; done
 
 env:
-  TALOSCONFIG: '{{.TALOSCONFIG}}'
+  TALOSCONFIG: "{{.TALOSCONFIG}}"
 
 tasks:
-
   generate-config:
     desc: Generate Talos configuration
-    cmd: talhelper genconfig --config-file {{.TALHELPER_CONFIG_FILE}} --secret-file {{.TALHELPER_SECRET_FILE}} --out-dir {{.TALHELPER_CLUSTER_DIR}}
+    cmds:
+      - for: { var: TALOS_NODES }
+        task: render-node
+        vars: { HOSTNAME: "{{.ITEM}}" }
+      - task: render-talosconfig
+
+  render-node:
+    internal: true
+    dir: "{{.TALOS_DIR}}"
+    dotenv:
+      ["{{.TALOS_DIR}}/cluster.env", "{{.TALOS_DIR}}/nodes/{{.HOSTNAME}}.env"]
+    cmds:
+      - |
+        patches=""
+        for file in patches/global/*.yaml patches/{{.HOSTNAME}}/*.yaml; do
+          patches="$patches --config-patch @$file"
+        done
+        for file in patches/controller/*.yaml; do
+          patches="$patches --config-patch-control-plane @$file"
+        done
+        sops exec-file talsecret.sops.yaml "umask 077 && talosctl gen config $CLUSTER_NAME $CLUSTER_ENDPOINT \
+          --with-secrets {} \
+          --talos-version v1.13 \
+          --kubernetes-version ${KUBERNETES_VERSION#v} \
+          --install-image $INSTALLER:$TALOS_VERSION \
+          --install-disk $INSTALL_DISK \
+          --additional-sans $CERT_SANS \
+          --with-docs=false --with-examples=false \
+          $patches \
+          --output-types controlplane --output clusterconfig/kubernetes-{{.HOSTNAME}}.yaml --force"
+      - talosctl validate --mode metal --config clusterconfig/kubernetes-{{.HOSTNAME}}.yaml
+    silent: true
+    requires:
+      vars: [HOSTNAME]
     preconditions:
-      - test -f {{.TALHELPER_CONFIG_FILE}}
-      - test -f {{.SOPS_CONFIG_FILE}}
-      - test -f {{.SOPS_AGE_KEY_FILE}}
-      - which talhelper
+      - test -f nodes/{{.HOSTNAME}}.env
+      - test -f "$SOPS_AGE_KEY_FILE"
+      - which talosctl sops
+
+  render-talosconfig:
+    internal: true
+    dir: "{{.TALOS_DIR}}"
+    dotenv: ["{{.TALOS_DIR}}/cluster.env"]
+    cmds:
+      - |
+        sops exec-file talsecret.sops.yaml "umask 077 && talosctl gen config $CLUSTER_NAME $CLUSTER_ENDPOINT \
+          --with-secrets {} --output-types talosconfig --output clusterconfig/talosconfig --force"
+      - |
+        ips=$(sed -n 's/^NODE_IP=//p' nodes/*.env)
+        talosctl --talosconfig clusterconfig/talosconfig config endpoint $ips
+        talosctl --talosconfig clusterconfig/talosconfig config node $ips
+    silent: true
+    preconditions:
+      - test -f "$SOPS_AGE_KEY_FILE"
+      - which talosctl sops
+
+  diff:
+    desc: Show what applying the config would change, without applying it [HOSTNAME=all]
+    cmds:
+      - for: { var: DIFF_NODES }
+        task: diff-node
+        vars: { HOSTNAME: "{{.ITEM}}" }
+    vars:
+      DIFF_NODES: "{{.HOSTNAME | default .TALOS_NODES}}"
+
+  diff-node:
+    internal: true
+    dotenv: ["{{.TALOS_DIR}}/nodes/{{.HOSTNAME}}.env"]
+    cmds:
+      - task: render-node
+        vars: { HOSTNAME: "{{.HOSTNAME}}" }
+      - echo "==> {{.HOSTNAME}}"
+      - talosctl --nodes $NODE_IP apply-config --dry-run --file {{.TALOS_CLUSTER_DIR}}/kubernetes-{{.HOSTNAME}}.yaml
+    silent: true
 
   apply-node:
     desc: Apply Talos config to a node [HOSTNAME=required]
+    dotenv: ["{{.TALOS_DIR}}/nodes/{{.HOSTNAME}}.env"]
     cmds:
-      - talosctl --nodes {{.HOSTNAME}} apply-config --mode={{.MODE}} --file {{.TALHELPER_CLUSTER_DIR}}/kubernetes-{{.HOSTNAME}}.yaml
-      - talosctl --nodes {{.HOSTNAME}} health --wait-timeout=10m --server=false
+      - task: render-node
+        vars: { HOSTNAME: "{{.HOSTNAME}}" }
+      - talosctl --nodes $NODE_IP apply-config --mode={{.MODE}} --file {{.TALOS_CLUSTER_DIR}}/kubernetes-{{.HOSTNAME}}.yaml
+      - talosctl --nodes $NODE_IP health --wait-timeout=10m --server=false
     vars:
       MODE: '{{.MODE | default "auto"}}'
     requires:
       vars: [HOSTNAME]
     preconditions:
-      - talosctl --nodes {{.HOSTNAME}} get machineconfig
-      - talosctl config info
-      - test -f {{.TALHELPER_CLUSTER_DIR}}/kubernetes-{{.HOSTNAME}}.yaml
-      - test -f {{.TALOSCONFIG}}
-      - which talosctl yq
+      - test -f {{.TALOS_DIR}}/nodes/{{.HOSTNAME}}.env
+      - talosctl --nodes $NODE_IP get machineconfig
+      - which talosctl
 
   upgrade-node:
     desc: Upgrade Talos on a single node [HOSTNAME=required]
+    dotenv:
+      ["{{.TALOS_DIR}}/cluster.env", "{{.TALOS_DIR}}/nodes/{{.HOSTNAME}}.env"]
     cmds:
-      - talosctl --nodes {{.HOSTNAME}} upgrade --image="factory.talos.dev/installer{{if eq .TALOS_SECUREBOOT "false"}}-secureboot{{end}}/{{.TALOS_SCHEMATIC_ID}}:{{.TALOS_VERSION}}" --timeout=10m
-      - talosctl --nodes {{.HOSTNAME}} health --wait-timeout=10m --server=false
-    vars:
-      TALOS_SCHEMATIC_ID:
-        sh: yq '.nodes[] | select(.hostname == "{{.HOSTNAME}}") | .talosImageURL' {{.TALHELPER_CONFIG_FILE}} | awk -F/ '{print $NF}'
-      TALOS_SECUREBOOT:
-        sh: yq '.nodes[] | select(.hostname == "{{.HOSTNAME}}") | .machineSpec.secureboot' {{.TALHELPER_CONFIG_FILE}}
-      TALOS_VERSION:
-        sh: yq '.talosVersion' {{.TALHELPER_CONFIG_FILE}}
+      - talosctl --nodes $NODE_IP upgrade --image="$INSTALLER:$TALOS_VERSION" --timeout=10m
+      - talosctl --nodes $NODE_IP health --wait-timeout=10m --server=false
     requires:
       vars: [HOSTNAME]
     preconditions:
-      - curl -fsSL -o /dev/null --fail https://github.com/siderolabs/talos/releases/tag/{{.TALOS_VERSION}}
-      - talosctl --nodes {{.HOSTNAME}} get machineconfig
-      - talosctl config info
-      - test -f {{.TALOSCONFIG}}
-      - which kubectl talosctl yq
+      - test -f {{.TALOS_DIR}}/nodes/{{.HOSTNAME}}.env
+      - curl -fsSL -o /dev/null --fail https://github.com/siderolabs/talos/releases/tag/$TALOS_VERSION
+      - talosctl --nodes $NODE_IP get machineconfig
+      - which talosctl
 
   upgrade-k8s:
     desc: Upgrade Kubernetes
-    cmd: talosctl --nodes {{.KUBERNETES_CONTROLLER}} upgrade-k8s --to {{.KUBERNETES_VERSION}}
+    dotenv: ["{{.TALOS_DIR}}/cluster.env"]
+    cmd: talosctl --nodes {{.KUBERNETES_CONTROLLER}} upgrade-k8s --to ${KUBERNETES_VERSION#v}
     vars:
       KUBERNETES_CONTROLLER:
-        sh: talosctl config info --output json | jq --raw-output '.endpoints[]' | shuf -n 1
-      KUBERNETES_VERSION:
-        sh: yq '.kubernetesVersion' {{.TALHELPER_CONFIG_FILE}}
+        sh: sed -n 's/^NODE_IP=//p' {{.TALOS_DIR}}/nodes/*.env | shuf -n 1
     preconditions:
-      - curl -fsSL -o /dev/null --fail https://github.com/siderolabs/kubelet/releases/tag/{{.KUBERNETES_VERSION}}
+      - curl -fsSL -o /dev/null --fail https://github.com/siderolabs/kubelet/releases/tag/$KUBERNETES_VERSION
       - talosctl --nodes {{.KUBERNETES_CONTROLLER}} get machineconfig
-      - talosctl config info
-      - test -f {{.TALOSCONFIG}}
-      - which talosctl yq
+      - which talosctl
 
   reset:
     desc: Resets nodes back to maintenance mode
-    dir: "{{.KUBERNETES_DIR}}/bootstrap/talos"
     prompt: This will destroy your cluster and reset the nodes back to maintenance mode... continue?
-    cmd: talhelper gencommand reset --config-file {{.TALHELPER_CONFIG_FILE}} --out-dir {{.TALHELPER_CLUSTER_DIR}} --extra-flags="--reboot {{- if eq .CLI_FORCE false }} --system-labels-to-wipe STATE --system-labels-to-wipe EPHEMERAL{{ end }} --graceful=false --wait=false" | bash
-  preconditions:
-    - which talhelper
+    cmds:
+      - for: { var: TALOS_NODES }
+        task: reset-node
+        vars: { HOSTNAME: "{{.ITEM}}" }
+    preconditions:
+      - which talosctl
+
+  reset-node:
+    internal: true
+    dotenv: ["{{.TALOS_DIR}}/nodes/{{.HOSTNAME}}.env"]
+    cmd: talosctl --nodes $NODE_IP reset --reboot {{- if eq .CLI_FORCE false }} --system-labels-to-wipe STATE --system-labels-to-wipe EPHEMERAL{{ end }} --graceful=false --wait=false
+    requires:
+      vars: [HOSTNAME]
