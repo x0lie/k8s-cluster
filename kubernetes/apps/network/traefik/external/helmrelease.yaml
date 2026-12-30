@@ -114,8 +114,13 @@ spec:
         whenUnsatisfiable: DoNotSchedule
         labelSelector:
           matchLabels:
-            app.kubernetes.io/instance: traefik-external
-            app.kubernetes.io/component: controller
+            app.kubernetes.io/instance: traefik-external-network
+            app.kubernetes.io/name: traefik
+        matchLabelKeys:
+          - pod-template-hash
+    podDisruptionBudget:
+      enabled: true
+      maxUnavailable: 1
     resources:
       requests:
         cpu: 23m
