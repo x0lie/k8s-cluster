@@ -6,6 +6,10 @@ metadata:
 spec:
   route:
     receiver: discord
+    matchers:
+      - name: job
+        matchType: "!="
+        value: pc # Personal machines, which are often off
     groupBy: [alertname, namespace]
     groupWait: 30s
     groupInterval: 5m

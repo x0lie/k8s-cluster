@@ -22,6 +22,9 @@ spec:
       targetPath: grafana.adminPassword
   values:
     cleanPrometheusOperatorObjectNames: true
+    defaultRules:
+      disabled:
+        NodeMemoryHighUtilization: true # Counts ZFS cache as used. See MemoryPressure below
     alertmanager:
       enabled: true
       alertmanagerSpec:
@@ -118,6 +121,17 @@ spec:
                 expr: count(time() - container_last_seen{image=~"(docker.io).*",container!=""} < 30) > 100
                 labels:
                   severity: critical
+      memory-rules:
+        groups:
+          - name: memory
+            rules:
+              - alert: MemoryPressure
+                annotations:
+                  summary: Programs on {{ $labels.instance }} are stalling because it is short on memory.
+                expr: rate(node_pressure_memory_waiting_seconds_total{job="node-exporter"}[5m]) > 0.2
+                for: 10m
+                labels:
+                  severity: warning
       oom-rules:
         groups:
           - name: oom

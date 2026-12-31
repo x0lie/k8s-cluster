@@ -1,0 +1,32 @@
+# For scraping machines outside of the cluster. See x0lie/nixos.
+---
+apiVersion: monitoring.coreos.com/v1alpha1
+kind: ScrapeConfig
+metadata:
+  name: nas
+spec:
+  staticConfigs:
+    - targets: ["192.168.1.2:9100"]
+      labels:
+        job: node-exporter # The job that the built-in alerts and dashboards look for
+        instance: nas
+---
+# Personal machines, which are often off; the discord route skips this job.
+apiVersion: monitoring.coreos.com/v1alpha1
+kind: ScrapeConfig
+metadata:
+  name: pc
+spec:
+  staticConfigs:
+    - targets: ["192.168.1.100:9100"]
+      labels:
+        job: pc
+        instance: main
+    - targets: ["192.168.1.101:9100"]
+      labels:
+        job: pc
+        instance: laptop
+    - targets: ["192.168.1.102:9100"]
+      labels:
+        job: pc
+        instance: garage
