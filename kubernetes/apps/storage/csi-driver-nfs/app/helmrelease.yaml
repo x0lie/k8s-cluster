@@ -19,6 +19,3 @@ spec:
     kubeletDir: /var/lib/kubelet
     feature:
       fsGroupPolicy: None
-    # nfs:
-    #   server: 192.168.1.2
-    #   path: /mnt/OlsonNAS/nfs/appdata

@@ -12,8 +12,8 @@ spec:
     - ReadWriteMany
   persistentVolumeReclaimPolicy: Retain
   nfs:
-    server: 192.168.1.2
-    path: /mnt/OlsonNAS/nfs/media
+    server: nas
+    path: /srv/media
   claimRef:
     namespace: media           # <-- Explicitly bind to the `media` namespace
     name: nfs-media-pvc        # <-- Explicitly bind to the PVC named `nfs-media-pvc`

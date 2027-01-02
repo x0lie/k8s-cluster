@@ -12,8 +12,8 @@ spec:
     - ReadWriteMany
   persistentVolumeReclaimPolicy: Retain
   nfs:
-    server: 192.168.1.2
-    path: /mnt/OlsonNAS/nfs/backups/postgres-cluster
+    server: nas
+    path: /srv/backups/postgres-cluster
   mountOptions:
     - nfsvers=4.2
     - nconnect=16

@@ -12,8 +12,8 @@ spec:
     - ReadWriteMany
   persistentVolumeReclaimPolicy: Retain
   nfs:
-    server: 192.168.1.2
-    path: /mnt/ssd/torrents
+    server: nas
+    path: /srv/torrents
   claimRef:
     namespace: media
     name: nfs-torrents-pvc
