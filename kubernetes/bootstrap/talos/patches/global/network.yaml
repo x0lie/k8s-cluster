@@ -13,3 +13,10 @@ nameservers:
   - address: 8.8.8.8
 searchDomains:
   disableDefault: true
+---
+# NFS volumes use this name, because a PV's server can't be changed later
+apiVersion: v1alpha1
+kind: StaticHostConfig
+name: 192.168.1.2
+hostnames:
+  - nas
